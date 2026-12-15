@@ -1,8 +1,8 @@
 /* Naikkan angka VERSI setiap kali Anda mengubah file, supaya HP mengambil versi baru. */
-const VERSI = 'studio-offline-v1';
+const VERSI = 'studio-offline-v2';
 const ASET = ['./', 'index.html', 'manifest.webmanifest',
-  'icons/favicon-48.png', 'icons/apple-touch-icon.png',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];
+  'favicon-48.png', 'apple-touch-icon.png',
+  'icon-192.png', 'icon-512.png', 'maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSI)
