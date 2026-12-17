@@ -223,7 +223,7 @@ i.fo.can.cl::before{left:3px;top:2px;border-top:4px solid transparent;border-bot
 <div id="recHistory"></div>
 </div>
 
-<p class="note" style="padding:8px 0 0">Video tanpa audio. Di komputer: pilih tab Studio ini saat diminta. Di HP: isi kanvas digambar ulang 20 gambar per detik, tanpa dialog izin; gambar/font dari internet, iframe, video, dan animasi CSS bisa tidak ikut terekam. Riwayat rekaman disimpan di IndexedDB (10 terakhir) — tetap ada meski tab ditutup.</p>
+<p class="note" style="padding:8px 0 0">Video tanpa audio. Di komputer: pilih tab Studio ini saat diminta. Di HP: isi kanvas digambar ulang secepat perangkat mampu (target 20 gambar per detik; animasi berat bisa lebih rendah), tanpa dialog izin; gambar/font dari internet, iframe, video, dan animasi CSS bisa tidak ikut terekam. Riwayat rekaman disimpan di IndexedDB (10 terakhir) — tetap ada meski tab ditutup.</p>
 </div>
 </div>
 
@@ -626,15 +626,24 @@ function frameRecorder(){
     var xml=new XMLSerializer().serializeToString(c);
     return '<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"><foreignObject width="100%" height="100%">'+xml+'</foreignObject></svg>';
   }
+  function bgColor(){
+    var bg='#fff';
+    [document.documentElement,document.body].forEach(function(el){if(el){var x=getComputedStyle(el).backgroundColor;if(x!=='rgba(0, 0, 0, 0)')bg=x}});
+    return bg;
+  }
   function start(autoStopSec){
     if(run)return;
     try{
       var w=innerWidth,h=Math.round(w*16/9);
-      var cv=document.createElement('canvas');cv.width=1080;cv.height=1920;
-      var g=cv.getContext('2d'),stream=cv.captureStream(10);
+      /* 720x1280 (bukan 1080x1920): ~2x lebih ringan, sumber aslinya cuma selebar layar HP */
+      var cv=document.createElement('canvas');cv.width=720;cv.height=1280;
+      var g=cv.getContext('2d',{alpha:false});
+      /* captureStream(0)+requestFrame: frame dikirim tiap selesai digambar, tidak dibatasi 10 fps */
+      var stream=cv.captureStream(0),vt=stream.getVideoTracks()[0],manual=!!(vt&&vt.requestFrame);
+      if(!manual){stream=cv.captureStream(30)}
+      var push=function(){if(manual)vt.requestFrame()};
       var mime=['video/mp4;codecs=avc1','video/webm;codecs=vp8','video/webm'].find(function(t){return MediaRecorder.isTypeSupported(t)});
-      /* NEW: bitrate 8Mbps (naik dari 6Mbps) */
-      mr=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8000000}:{});
+      mr=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6000000}:{});
       chunks=[];run=true;
       mr.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
       mr.onstop=function(){
@@ -643,23 +652,43 @@ function frameRecorder(){
         say({studio:'video',blob:new Blob(chunks,{type:mr.mimeType||'video/webm'})});
       };
       var started=false;
-      var frame=function(){
-        if(!run)return;
-        var im=new Image();
-        im.onload=function(){
+      var begin=function(){if(!started){started=true;mr.start(500);say({studio:'started'})}};
+      /* jalur cepat: konten = satu canvas besar tanpa teks HTML -> salin langsung, 30 fps */
+      var big=null,ba=0;
+      [].forEach.call(document.querySelectorAll('canvas'),function(c){var a=c.offsetWidth*c.offsetHeight;if(a>ba){ba=a;big=c}});
+      var direct=big&&ba>=0.7*innerWidth*innerHeight&&document.body.innerText.trim().length<20;
+      if(direct){
+        var last=0,bg=bgColor();
+        var dframe=function(t){
           if(!run)return;
-          var bg='#fff';
-          [document.documentElement,document.body].forEach(function(el){if(el){var x=getComputedStyle(el).backgroundColor;if(x!=='rgba(0, 0, 0, 0)')bg=x}});
-          g.fillStyle=bg;g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);
-          if(!started){started=true;mr.start(500);say({studio:'started'})}
-          /* NEW: 50ms = 20fps (naik dari 10fps) */
-          setTimeout(frame,50);
+          requestAnimationFrame(dframe);
+          if(t-last<30)return;last=t;
+          try{g.fillStyle=bg;g.fillRect(0,0,cv.width,cv.height);g.drawImage(big,0,0,cv.width,cv.height)}catch(e){return fail('kanvas tidak bisa dibaca')}
+          begin();push();
         };
-        im.onerror=function(){fail('isi halaman tidak bisa digambar ulang')};
-        im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(snap(w,h));
-      };
-      frame();
-      /* NEW: auto-stop timer */
+        requestAnimationFrame(dframe);
+      }else{
+        /* jalur umum: dua gambar diproses bersamaan supaya dekode tidak menunggu satu-satu */
+        var seq=0,shown=0,inflight=0;
+        var frame=function(){
+          if(!run||inflight>=2)return;
+          var id=++seq,im=new Image();inflight++;
+          im.onload=function(){
+            inflight--;
+            if(!run)return;
+            if(id>shown){
+              shown=id;
+              g.fillStyle=bgColor();g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);
+              begin();push();
+            }
+            setTimeout(frame,0);
+          };
+          im.onerror=function(){inflight--;fail('isi halaman tidak bisa digambar ulang')};
+          im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(snap(w,h));
+          setTimeout(frame,80);
+        };
+        frame();
+      }
       if(autoStopSec&&autoStopSec>0){
         autoStopTimer=setTimeout(function(){if(run)stop()},autoStopSec*1000);
       }
